@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Ascii185 Encryption</title>
+  <style>
+    body {
+      background: #05060a;
+      color: #e5e7ff;
+      font-family: system-ui, sans-serif;
+      padding: 20px;
+    }
+    textarea {
+      width: 100%;
+      margin: 8px 0;
+      padding: 8px;
+      background: #0b0d14;
+      color: #e5e7ff;
+      border: 1px solid #303347;
+      border-radius: 4px;
+    }
+    button {
+      margin: 4px 4px 12px 0;
+      padding: 8px 14px;
+      border: none;
+      border-radius: 4px;
+      background: #4b5cff;
+      color: white;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #626fff;
+    }
+    .mono {
+      font-family: "JetBrains Mono", monospace;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    /* Light mode */
+    .light {
+      background: #f4f4f4;
+      color: #111;
+    }
+    .light textarea {
+      background: #ffffff;
+      color: #111;
+      border-color: #999;
+    }
+    .light button {
+      background: #222;
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+  <h1>Ascii185 v4 Encryption</h1>
+  <p>FS metadata + ROT47 + SUB sanitization + XOR + Unicode shifting + full punctuation restore. Made by Vot•Dot.</p>
+
+  <button onclick="toggleTheme()">Toggle Theme</button>
+  <button onclick="openModal()">What is Ascii185?</button>
+
+  <textarea id="input" rows="4" placeholder="Type something to encrypt or decrypt..."></textarea>
+
+  <button onclick="encrypt()">Encrypt</button>
+  <button onclick="decrypt()">Decrypt</button>
+  <button onclick="copyOutput()">Copy Output</button>
+
+  <div id="output" class="mono"></div>
+
+  <!-- Modal -->
+  <div id="modal" style="
+    display:none;
+    position:fixed;
+    top:0; left:0;
+    width:100%; height:100%;
+    background:rgba(0,0,0,0.7);
+    backdrop-filter: blur(4px);
+    justify-content:center;
+    align-items:center;
+  ">
+    <div style="
+      background:#111;
+      padding:20px;
+      border-radius:8px;
+      max-width:420px;
+      color:white;
+    ">
+      <h2>What is Ascii185?</h2>
+      <p>
+        Ascii185 is a custom encryption system created by Vot•Dot.
+        It uses FS metadata blocks, ROT47 encoding, SUB sanitization,
+        XOR keying, Unicode shifting, and index offsets to create a
+        reversible, control‑character‑powered cipher. It’s experimental,
+        cursed, and designed for fun and learning.
+      </p>
+      <button onclick="closeModal()">Close</button>
+    </div>
+  </div>
+
+  <script>
+    const KEY = 18500 % 256; // 84
+    const OFFSET = 1024;
+    const SUB = 0x001A;
+    const EOT = 0x0004;
+    const FS = 0x001C;
+
+    const punctuation = "-'\":;,?!.@#$%^&*()[]><_/=÷×+`~\\|{}€£¥₩•○●□■♤♡◇♧☆▪︎¤《》¡¿°";
+
+    function sanitizeControl(code) {
+      if (code === 0x0000 || code === 0x0004) return SUB;
+      return code;
+    }
+
+    function shiftVowel(ch) {
+      const map = { a:'e', e:'i', i:'o', o:'u', u:'a',
+                    A:'E', E:'I', I:'O', O:'U', U:'A' };
+      return map[ch] || ch;
+    }
+
+    function reverseShiftVowel(ch) {
+      const map = { e:'a', i:'e', o:'i', u:'o', a:'u',
+                    E:'A', I:'E', O:'I', U:'O', A:'U' };
+      return map[ch] || ch;
+    }
+
+    function rot47(str) {
+      return str.replace(/./g, c => {
+        const code = c.charCodeAt(0);
+        return (code >= 33 && code <= 126)
+          ? String.fromCharCode(33 + ((code + 14) % 94))
+          : c;
+      });
+    }
+
+    function ascii185_encrypt(text) {
+      let chars = [];
+      let metadata = [];
+
+      // STEP 0 — Extract punctuation + control chars
+      for (let i = 0; i < text.length; i++) {
+        let ch = text[i];
+        let code = ch.codePointAt(0);
+
+        if (punctuation.includes(ch) || code <= 0x1F || code === 0x7F) {
+          metadata.push(i + "," + ch);
+          chars.push(String.fromCodePoint(SUB));
+        } else {
+          chars.push(ch);
+        }
+      }
+
+      // STEP 1 — Reverse
+      chars.reverse();
+
+      // STEP 2 — Vowel shift + sanitization + special→EOT
+      for (let i = 0; i < chars.length; i++) {
+        let ch = shiftVowel(chars[i]);
+        let code = ch.codePointAt(0);
+
+        code = sanitizeControl(code);
+
+        if (punctuation.includes(ch)) code = EOT;
+
+        chars[i] = String.fromCodePoint(code);
+      }
+
+      // STEP 3–7 — Unicode shift +2, XOR, index offset, Unicode offset
+      let encrypted = "";
+      for (let i = 0; i < chars.length; i++) {
+        let code = chars[i].codePointAt(0);
+
+        code += 2;
+        code = code ^ KEY;
+        code += i;
+        code += OFFSET;
+
+        encrypted += String.fromCodePoint(code);
+      }
+
+      // STEP 8 — Build metadata block
+      let metaString = metadata.join(";");
+      let rot = rot47(metaString);
+
+      return encrypted +
+             String.fromCodePoint(FS) +
+             rot +
+             String.fromCodePoint(FS);
+    }
+
+    function ascii185_decrypt(text) {
+      // STEP 0 — Split FS metadata
+      let parts = text.split(String.fromCodePoint(FS));
+      let encrypted = parts[0];
+      let rotMeta = parts[1] || "";
+
+      // STEP 1 — ROT47 decode metadata
+      let metaDecoded = rot47(rotMeta);
+
+      // STEP 2 — Parse metadata
+      let metadata = [];
+      if (metaDecoded.trim() !== "") {
+        let entries = metaDecoded.split(";");
+        for (let e of entries) {
+          let [pos, ch] = e.split(",");
+          metadata.push({ pos: parseInt(pos), ch });
+        }
+      }
+
+      // STEP 3 — Decrypt main text
+      let chars = Array.from(encrypted);
+      let outChars = [];
+
+      for (let i = 0; i < chars.length; i++) {
+        let code = chars[i].codePointAt(0);
+
+        code -= OFFSET;
+        code -= i;
+        code = code ^ KEY;
+        code -= 2;
+
+        outChars.push(String.fromCodePoint(code));
+      }
+
+      // Reverse vowel shift
+      for (let i = 0; i < outChars.length; i++) {
+        outChars[i] = reverseShiftVowel(outChars[i]);
+      }
+
+      // Reverse string
+      outChars.reverse();
+
+      // STEP 4 — Restore punctuation + control chars
+      let final = outChars.slice();
+      for (let entry of metadata) {
+        final[entry.pos] = entry.ch;
+      }
+
+      return final.join("");
+    }
+
+    function encrypt() {
+      const input = document.getElementById("input").value;
+      document.getElementById("output").textContent = ascii185_encrypt(input);
+    }
+
+    function decrypt() {
+      const input = document.getElementById("input").value;
+      document.getElementById("output").textContent = ascii185_decrypt(input);
+    }
+
+    function copyOutput() {
+      const text = document.getElementById("output").textContent;
+      navigator.clipboard.writeText(text);
+      alert("Copied!");
+    }
+
+    function toggleTheme() {
+      document.body.classList.toggle("light");
+    }
+
+    function openModal() {
+      document.getElementById("modal").style.display = "flex";
+    }
+
+    function closeModal() {
+      document.getElementById("modal").style.display = "none";
+    }
+  </script>
+</body>
+</html>
